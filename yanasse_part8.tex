@@ -1,0 +1,1237 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{microtype}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{fancyhdr}
+
+% Allow line breaks at underscores and dots in \texttt
+\renewcommand{\texttt}[1]{%
+  \begingroup\ttfamily\hyphenchar\font=`\-\relax
+  \def\_{\textunderscore\discretionary{}{}{}}%
+  #1\endgroup}
+
+% Global stretch to prevent overfull boxes from long identifiers
+\emergencystretch=3em
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{finding}[theorem]{Finding}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue},
+  commentstyle=\color{gray},
+  breaklines=true,
+  frame=single,
+  xleftmargin=1em,
+  escapeinside={(*}{*)},
+}
+
+\title{Yanasse: Finding New Proofs from Deep Vision's Analogies\\[0.5em]
+\large Part~8: Number Theory $\to$ Condensed Mathematics\\[0.3em]
+\normalsize A Negative-Result Paper on the Paradigm Boundary}
+\author{Alexandre Linhares\thanks{alexandre@linhares.ltd. Affiliations: Getulio Vargas Foundation and ARGO LABS}}
+\date{April 2026}
+
+\pagestyle{fancy}
+\fancyhf{}
+\renewcommand{\headrulewidth}{0.4pt}
+\fancyhead[L]{\footnotesize\textit{Citation: Linhares, A. ``Yanasse: Finding New Proofs from Deep Vision's Analogies --- Part~8,'' Argolab.org Report for Dissemination, 2026.}}
+\fancyfoot[C]{\thepage}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This is Part~8 of the Yanasse series, applying cross-area tactic
+transfer to the pair \textsc{Number Theory}~$\to$~\textsc{Condensed
+Mathematics}.  This is the first pair to use Number Theory as source
+(Parts~1--7 used Probability) and the \textbf{first complete failure
+in the series: 0~successful transfers out of 10~attempts (0\%)}.
+
+All ten schemas---\texttt{ring}, \texttt{decide}, \texttt{ring\_nf},
+\texttt{enter}, \texttt{norm\_num}, \texttt{linarith},
+\texttt{field}, \texttt{fun\_prop}, \texttt{exact\_mod\_cast}, and
+\texttt{rw\_mod\_cast}---fail for the same fundamental reason:
+they require type-class instances
+(\texttt{CommSemiring}, \texttt{Decidable},
+\texttt{LinearOrderedCommSemiring}, \texttt{CommGroupWithZero},
+etc.)\ that categorical morphism and sheaf types in Condensed
+Mathematics do not carry.  The QAP matcher finds structural
+correspondences between proof states, but the type-level semantic
+barrier is absolute: the transferred tactics cannot even begin
+execution on the target goals.
+
+Three findings emerge:
+
+\begin{itemize}
+\item \textbf{Paradigm boundary.}  Number Theory's characteristic
+  tactics operate on elements of algebraic structures (rings, fields,
+  ordered semirings); Condensed Mathematics operates on morphisms in
+  categories and sections of sheaves.  These are incommensurable
+  type universes---no amount of semantic adaptation can bridge the
+  gap (Section~\ref{sec:paradigm}).
+
+\item \textbf{Target attractors.}  Despite 10~different schemas,
+  the QAP matcher routes to only 3~target theorems:
+  \texttt{topCatAdjunction} (items~70--72),
+  \texttt{counit} (items~74--76, 78--79), and
+  \texttt{isDiscrete\_tfae} (items~73, 77).  The small target pool
+  (189~entries) forces convergence
+  (Section~\ref{sec:attractors}).
+
+\item \textbf{Implications for the theorem solver.}  The complete
+  failure, combined with findings from Parts~1--7, motivates six
+  concrete improvements to the Deep Vision proving pipeline: an
+  entity count filter, \texttt{simpa} rewrite rules, head/modifier
+  decomposition, area-aware match weighting, branching detection,
+  and type-class prerequisite checks
+  (Section~\ref{sec:solver_improvements}).
+\end{itemize}
+
+\noindent Cumulative results after eight pairs: 80~schema attempts,
+32~successes (40\%), 34~Lean-verified new proofs across at least
+15~distinct theorems.
+\end{abstract}
+
+\newpage
+\tableofcontents
+\newpage
+
+%======================================================================
+\section{Introduction}\label{sec:intro}
+%======================================================================
+
+Parts~1 through~7 of this series~\cite{yanasse_part1, yanasse_part2,
+yanasse_part3, yanasse_part4, yanasse_part5, yanasse_part6,
+yanasse_part7} demonstrated cross-area tactic transfer at rates of
+40\%, 40\%, 20\%, 40\%, 40\%, 50\%, and 90\% on seven
+(source, target) pairs, all using Probability as the source area.
+The cumulative evidence established that a domain-independent
+relational analogy engine can discover structural correspondences
+between proof states across mathematically distant areas---and those
+correspondences produce compilable proofs.
+
+This paper tests the first \emph{source-area switch}: from
+Probability to \textbf{Number Theory}.  Number Theory is the
+second-largest source in the Mathlib corpus by tactic invocation
+count (${\sim}$18{,}000 entries), and its characteristic tactics
+are qualitatively different from Probability's.  Where Probability
+relies on measure-theoretic combinators (\texttt{filter\_upwards},
+\texttt{measurability}, \texttt{fun\_prop}), Number Theory relies
+on \emph{algebraic decision procedures}: \texttt{ring},
+\texttt{norm\_num}, \texttt{linarith}, \texttt{field},
+\texttt{decide}---tactics that normalize or decide equalities and
+inequalities in commutative rings, ordered fields, and ground
+decidable propositions.
+
+The target is \textbf{Condensed Mathematics}, previously tested in
+Part~3 (Probability~$\to$~Condensed, 20\% success rate, 2~new
+proofs).  Condensed Mathematics was the hardest target for
+Probability; we now ask whether a different source area fares
+better or worse.
+
+\subsection{Overview of the Deep Vision framework}
+
+The Deep Vision framework~\cite{linhares_deep_vision,
+linhares2024deepvision}, growing out of the Fluid Analogies Research
+Group tradition~\cite{hofstadter_fluid_1995, hofstadter_go_1999,
+hofstadter_surfaces_2013}, represents any structured domain as a
+\emph{relational network}: entities connected by typed, directed
+relations.  An analogy optimization finds the entity permutation that
+maximizes relational consistency between two networks.  The matching
+code (\texttt{deep\_vision\_lib.py}) is entirely domain-independent:
+it receives two relational structures and returns a similarity score
+and entity correspondence, without knowing which domain it is
+processing.
+
+\paragraph{Chess analogies.}  In chess~\cite{linhares_active_2005,
+linhares_understanding_2007, linhares_questioning_2010,
+linhares_entanglement_2012, linhares_what_2013,
+linhares_emergence_2014}, entities are pieces and relations are attack,
+defense, blocking, confinement, and pinning.  Two pieces in entirely
+different positions can play ``the same role'' if their relational
+profiles match.
+
+\paragraph{From chess to proofs.}  The same matching engine, with only
+the relation extractor swapped, handles Lean~4 proof states: entities
+become hypotheses, goals, and types; relations become rewrite,
+fit/apply, head-match, structure, equality, reflexive, witness,
+bidirectional, kernel/simp, decidable, and lemma-needed (14 relation
+types).  The proof-state matcher has previously been
+used to discover a formal proof of Wolstenholme's
+theorem~\cite{linhares_wolstenholme_2026} in Lean~4
+(see also~\cite{linhares_sketch_2026}).
+
+\subsection{Results preview}
+
+Applying the method to Number Theory $\to$ Condensed Mathematics
+produces:
+
+\begin{itemize}
+\item \textbf{Zero} successful transfers out of 10 attempts
+  (\textbf{0\% transfer success rate})---the first complete shutout
+  in the series.
+\item A \emph{paradigm boundary}: all 10~failures trace to the same
+  root cause (type-class incompatibility between algebraic and
+  categorical proof domains).
+\item Three \emph{target attractors} that absorb all 10~schemas
+  despite their diverse mathematical content.
+\item Six concrete \emph{theorem solver improvements} motivated by
+  the combined findings of Parts~1--8.
+\end{itemize}
+
+%======================================================================
+\section{Methodology}\label{sec:method}
+%======================================================================
+
+The methodology is identical to Parts~1--7~\cite{yanasse_part1,
+yanasse_part2, yanasse_part3, yanasse_part4, yanasse_part5,
+yanasse_part6, yanasse_part7}.  We summarize the pipeline and note
+the parameters specific to this pair.
+
+\subsection{Pipeline summary}
+
+\begin{enumerate}
+\item \textbf{Schema extraction.}  Parse the Mathlib proof-state
+  corpus (217{,}133 entries).  Each tactic invocation becomes a schema
+  tuple $(\textit{head}, \textit{arity}, \textit{has\_with},
+  \textit{uses\_lemma})$.
+
+\item \textbf{$z$-score ranking.}  For each (area, schema) pair,
+  compute the $z$-score of the schema's frequency across 27 areas.
+  A schema with $z \geq +2$ in the source and $z \leq -1$ (or absent)
+  in the target is a transfer candidate.
+
+\item \textbf{GPU-accelerated analogy matching.}  Sample up to 8
+  source proofs per schema, match each against all target proof states
+  using the \texttt{BatchMatcher} on MPS.
+  Retain the top-5 target analogues by normalized score.
+
+\item \textbf{Semantic adaptation.}  A fresh AI reasoning session
+  (Claude Opus, 50-minute budget) adapts the source tactic's
+  \emph{mathematical strategy}---not its syntax---to the target
+  theorem.
+
+\item \textbf{Lean verification.}  The adapted proof is compiled
+  with \texttt{lake env lean}.  Exit code~0 with no \texttt{sorry}
+  constitutes verification.
+\end{enumerate}
+
+\subsection{Pair-specific parameters}
+
+\begin{itemize}
+\item \textbf{Source:} \texttt{Mathlib.NumberTheory}
+  (${\sim}$18{,}000 tactic invocations, the 2nd-largest Mathlib area).
+\item \textbf{Target:} \texttt{Mathlib.Condensed}
+  (189~proof states), dominated by
+  \texttt{TopCatAdjunction.lean} (${\sim}$50 entries),
+  \texttt{Discrete/LocallyConstant.lean} (${\sim}$40),
+  \texttt{Discrete/Characterization.lean} (${\sim}$30), and
+  \texttt{Discrete/Basic.lean} (${\sim}$20).
+\item \textbf{Matching cost:} $8 \times 189 = 1{,}512$
+  individual analogy computations per schema, completing in
+  approximately 3--10~minutes on MPS.
+\item \textbf{Top-10 transfer candidates} (by gap score):
+  \texttt{ring}, \texttt{decide}, \texttt{ring\_nf},
+  \texttt{enter}, \texttt{norm\_num}, \texttt{linarith},
+  \texttt{field}, \texttt{fun\_prop},
+  \texttt{exact\_mod\_cast}, \texttt{rw\_mod\_cast}.
+\end{itemize}
+
+\noindent A striking feature of this candidate list is immediately
+apparent: \emph{every schema is an algebraic decision procedure or
+numeric normalizer}.  Not one structural combinator (\texttt{ext},
+\texttt{congr}, \texttt{cases}) appears, because those are already
+present in Condensed Mathematics.  The $z$-score filter correctly
+identifies Number Theory's distinctive contribution to the Mathlib
+tactic ecosystem; the question is whether that contribution has any
+purchase on categorical proof goals.
+
+%======================================================================
+\section{The Target: Condensed Mathematics}\label{sec:target}
+%======================================================================
+
+A \emph{condensed set} is a sheaf of sets on the category
+$\mathbf{CompHaus}$ of compact Hausdorff spaces equipped with the
+coherent topology~\cite{scholze_condensed_2019}.  The functor
+\[
+  T \colon \mathbf{Top} \longrightarrow \mathbf{CondSet},
+  \qquad
+  X \longmapsto \bigl(S \mapsto \mathrm{Cont}(S, X)\bigr)
+\]
+embeds topological spaces into condensed sets, and admits a left
+adjoint
+\[
+  U \colon \mathbf{CondSet} \longrightarrow \mathbf{Top}
+\]
+that recovers the ``underlying topological space'' of a condensed
+set.  The adjunction $U \dashv T$ is the categorical backbone of the
+Mathlib formalization~\cite{asgeirsson_condensed_2024}: its unit
+$\eta \colon \mathrm{Id} \Rightarrow T \circ U$ and counit
+$\varepsilon \colon U \circ T \Rightarrow \mathrm{Id}$ satisfy the
+triangle identities
+\begin{equation}\label{eq:triangle}
+  \varepsilon_{T(X)} \circ T(\eta_X) = \mathrm{id}_{T(X)},
+  \qquad
+  U(\varepsilon_Y) \circ \eta_{U(Y)} = \mathrm{id}_{U(Y)}.
+\end{equation}
+
+\paragraph{Why Condensed Mathematics is hard to reach.}
+The Clausen--Scholze framework was designed to replace filter-based
+topology---the very vocabulary that many analysis tactics operate
+on---with sheaf-theoretic conditions.  Condensed proofs reason about
+\emph{functors}, \emph{natural transformations}, and
+\emph{adjunctions}, not about $\sigma$-algebras, filters, or
+polynomial identities.  The dominant tactics in the Mathlib
+formalization are \texttt{ext} (extensionality), \texttt{simp}
+(categorical rewriting with lemmas like \texttt{Functor.map\_id},
+\texttt{Functor.map\_comp}), \texttt{aesop} (automated categorical
+reasoning), and \texttt{rfl}.  No algebraic decision procedures
+appear anywhere in the 189-entry corpus.
+
+\paragraph{Two visits.}
+This is the second time Condensed Mathematics serves as a target.
+Part~3 (Probability~$\to$~Condensed) achieved 20\%---the
+lowest rate for any Probability pair---with 2~new proofs, both
+on the left triangle identity of the $U \dashv T$ adjunction.
+Those successes came from structural combinators (\texttt{congr with},
+\texttt{ext1}) that are domain-agnostic.  The question now is whether
+Number Theory's algebraic tactics can do what Probability's
+measure-theoretic combinators could not.
+
+The Mathlib formalization draws on the work of
+Asgeirsson~\cite{asgeirsson_condensed_2024, asgeirsson_discrete_2024},
+building on the foundations laid by the Liquid Tensor
+Experiment~\cite{scholze_liquid_2020, commelin_lte_2022}, which
+formalized Scholze's theorem on liquid vector spaces in Lean and
+demonstrated that condensed mathematics could be made fully
+rigorous in a proof assistant.
+
+%======================================================================
+\section{Results: Number Theory $\to$ Condensed}\label{sec:results}
+%======================================================================
+
+\begin{table}[ht]
+\centering\small
+\caption{Transfer results for Number Theory $\to$ Condensed
+  Mathematics.  All 10 attempts fail.}
+\label{tab:results}
+\begin{tabular}{@{}clccp{5.5cm}@{}}
+\toprule
+Item & Schema head & QAP & Target & Failure mode \\
+\midrule
+70 & \texttt{ring} & 17.75 & \texttt{topCatAdjunction}
+  & No \texttt{CommSemiring} on morphism types \\
+71 & \texttt{decide} & 9.70 & \texttt{topCatAdjunction}
+  & No \texttt{Decidable} on categorical goals \\
+72 & \texttt{ring\_nf} & 13.19 & \texttt{topCatAdjunction}
+  & Same as \texttt{ring} \\
+73 & \texttt{enter} & 8.90 & \texttt{isDiscrete\_tfae}
+  & Expression-depth vs.\ type-depth mismatch \\
+74 & \texttt{norm\_num} & 12.73 & \texttt{counit}
+  & No numerals in categorical goals \\
+75 & \texttt{linarith} & 10.05 & \texttt{counit}
+  & No \texttt{LinearOrderedCommSemiring} on \texttt{Hom} \\
+76 & \texttt{field} & 15.59 & \texttt{counit}
+  & No \texttt{CommGroupWithZero} on morphism types \\
+77 & \texttt{fun\_prop} & 6.84 & \texttt{isDiscrete\_tfae}
+  & Analysis encapsulated inside categorical abstractions \\
+78 & \texttt{exact\_mod\_cast} & 12.30 & \texttt{counit}
+  & No \texttt{@[norm\_cast]} lemmas for categorical types \\
+79 & \texttt{rw\_mod\_cast} & 15.59 & \texttt{counit}
+  & Same as \texttt{exact\_mod\_cast} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent All 10 transfer attempts fail, giving a \textbf{0\% success
+rate}---the first complete shutout in the series.  Every failure
+traces to the same root cause: the schema requires a type-class
+instance that the target's proof goals do not carry.
+
+%----------------------------------------------------------------------
+\subsection{Target attractors}\label{sec:attractors}
+%----------------------------------------------------------------------
+
+Despite the diversity of the 10~schemas (spanning polynomial
+normalization, decidability checking, linear arithmetic, field
+simplification, cast normalization, and expression navigation),
+the QAP matcher routes all attempts to just three target theorems:
+
+\medskip
+{\small
+\begin{center}
+\begin{tabular}{@{}lclc@{}}
+\toprule
+Target theorem & File & Items & Entity count \\
+\midrule
+\texttt{topCatAdjunction} & TopCatAdjunction.lean
+  & 70, 71, 72 & ${\sim}$15 \\
+\texttt{counit} & Discrete/LocallyConstant.lean
+  & 74, 75, 76, 78, 79 & ${\sim}$12 \\
+\texttt{isDiscrete\_tfae} & Discrete/Characterization.lean
+  & 73, 77 & ${\sim}$20 \\
+\bottomrule
+\end{tabular}
+\end{center}
+}
+
+\noindent The three-attractor pattern reflects the small target pool
+(189 entries).  Unlike Part~7's convergence point---where five schemas
+routed to the same target because of genuine structural
+affinity---here the convergence is driven by \emph{scarcity}: the
+Condensed corpus contains few proof states with enough relational
+complexity to score well against Number Theory's typically large
+proof states (${\sim}$15--30 entities).
+
+\begin{finding}[Attractor vs.\ convergence point]\label{find:attractor}
+When QAP routes multiple schemas to the same target, the cause matters:
+convergence due to structural affinity (Part~7's
+\texttt{integral\_llr\_compProd\_eq\_add}) produces genuine transfers;
+convergence due to pool scarcity (Part~8's three attractors) does not.
+The entity count of the target and the diversity of the converging
+schemas are diagnostic: genuine convergence involves schemas with
+overlapping mathematical content targeting a rich proof state;
+scarcity-driven convergence involves schemas with \emph{unrelated}
+content targeting the few available complex proofs.
+\end{finding}
+
+%======================================================================
+\section{The Paradigm Boundary}\label{sec:paradigm}
+%======================================================================
+
+The 10 failures are not 10 independent events.  They are 10
+manifestations of a single structural barrier that we call the
+\emph{paradigm boundary}: the type-class frontier between algebraic
+and categorical proof domains.
+
+\subsection{The type-class barrier}
+
+Every Number Theory schema in the top-10 candidate list requires
+at least one type-class instance from the algebraic hierarchy:
+
+\medskip
+{\small
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Schema & Required type-class & Purpose \\
+\midrule
+\texttt{ring} & \texttt{CommSemiring} $\alpha$
+  & Polynomial normalization \\
+\texttt{ring\_nf} & \texttt{CommSemiring} $\alpha$
+  & Same (normal-form variant) \\
+\texttt{decide} & \texttt{Decidable} $P$
+  & Ground truth evaluation \\
+\texttt{norm\_num} & \texttt{CommSemiring} $\alpha$
+  & Numeric literal normalization \\
+\texttt{linarith} & \texttt{LinearOrderedCommSemiring} $\alpha$
+  & Linear inequality solving \\
+\texttt{field} & \texttt{CommGroupWithZero} $\alpha$
+  & Fraction normalization \\
+\texttt{fun\_prop} & \texttt{@[fun\_prop]}-tagged goal
+  & Closure under function properties \\
+\texttt{enter} & Nested binder structure
+  & Expression-depth navigation \\
+\texttt{exact\_mod\_cast} & \texttt{@[norm\_cast]} lemmas
+  & Numeric coercion resolution \\
+\texttt{rw\_mod\_cast} & \texttt{@[norm\_cast]} lemmas
+  & Rewrite with coercion normalization \\
+\bottomrule
+\end{tabular}
+\end{center}
+}
+
+\noindent The target goals in Condensed Mathematics have none of
+these instances.  After \texttt{ext} (extensionality) exposes the
+inner goal, the typical proof obligation is:
+
+\begin{lstlisting}
+(*$\vdash$*) Y.obj.map ((*$\mathbb{1}$*) _) x = x
+\end{lstlisting}
+
+\noindent where \texttt{Y} is a condensed set (a sheaf-valued
+functor), \texttt{.obj.map} is functor application, and
+\texttt{x} is an element of the sheaf's value at a point.  The type
+of this goal is an element of \texttt{Y.obj.obj (Opposite.op (of
+PUnit))}---a bare \texttt{Type} carrying no algebraic structure
+whatsoever.  The \texttt{ring} tactic cannot normalize elements of
+a bare type; \texttt{decide} cannot evaluate propositions with free
+categorical variables; \texttt{linarith} cannot find contradictions
+without a linear order.
+
+\subsection{Depth of the barrier}
+
+The barrier operates at Lean~4's type-class synthesis level---before
+any mathematical reasoning begins.  When \texttt{ring} is invoked on
+a goal of type \texttt{Y.obj.obj (Opposite.op (of PUnit))}, Lean's
+instance search looks for \texttt{CommSemiring (Y.obj.obj
+(Opposite.op (of PUnit)))} and fails immediately.  No amount of
+semantic adaptation---rephrasing the goal, introducing intermediate
+lemmas, unfolding definitions---can supply a \texttt{CommSemiring}
+instance for a type that is structurally a set of sheaf sections.
+
+This distinguishes Part~8's failures from all prior failures in the
+series:
+
+\medskip
+{\small
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Failure type & Example & Salvageable? \\
+\midrule
+\textbf{Idiom gap} & \texttt{congr with} not used in InfoTheory
+  & Yes (Part~7: 90\%) \\
+\textbf{Proof-style preference} & \texttt{all\_goals} vs.\
+  \texttt{$\langle;\rangle$}
+  & Yes (notational variant) \\
+\textbf{Successor-tactic} & \texttt{measurability} vs.\
+  \texttt{fun\_prop}
+  & Trivially (horizontal) \\
+\textbf{Type-API divergence} & \texttt{lift} in InfoTheory
+  & Partially (helpers) \\
+\textbf{Paradigm boundary} & \texttt{ring} in Condensed
+  & \textbf{No} \\
+\bottomrule
+\end{tabular}
+\end{center}
+}
+
+\noindent The paradigm boundary is the first \emph{absolute}
+barrier encountered in the series.  All prior failures left open
+the possibility that a cleverer adaptation strategy might succeed;
+here, the barrier is provably insurmountable within the current
+Lean type system.
+
+\subsection{Why the $z$-score gap is real but misleading}
+
+The $z$-score gaps for the 10 schemas are all large (5.6--8.2),
+correctly reflecting a real distributional fact: \texttt{ring} has
+${\sim}$4{,}800 uses in Number Theory and exactly 0 in Condensed.
+But this absence is \emph{semantically load-bearing}, not an
+oversight.  Number Theory works with elements of
+$\mathbb{Z}$, $\mathbb{Q}$, $\mathbb{R}$, $\mathbb{C}$, number
+fields, and $p$-adic fields; Condensed Mathematics works with
+functors, natural transformations, adjunctions, and sheaf conditions.
+The zero count reflects the fact that Condensed Mathematics, as
+currently formalized, does not generate ring-arithmetic proof
+obligations.
+
+\begin{finding}[Statistical signal vs.\ semantic actionability]%
+\label{find:signal}
+A large $z$-score gap between source and target is a necessary but
+not sufficient condition for successful transfer.  When the gap
+reflects a \emph{paradigm difference}---the source area generates
+proof obligations of a kind that the target area structurally
+cannot---the gap is a true negative: the absence is correct and
+intentional.  The Yanasse pipeline currently has no mechanism to
+distinguish actionable gaps (idiom gaps, proof-style preferences)
+from structural impossibilities (paradigm boundaries).
+\end{finding}
+
+%======================================================================
+\section{Individual Schema Analyses}\label{sec:schemas}
+%======================================================================
+
+We present condensed accounts of all 10 transfer attempts,
+organized by the three target attractors.
+
+%----------------------------------------------------------------------
+\subsection{Attractor~1: \texttt{topCatAdjunction}
+  (items~70--72)}\label{sec:attractor1}
+%----------------------------------------------------------------------
+
+The left triangle identity of the $U \dashv T$ adjunction:
+\[
+\varepsilon_{T(X)} \circ T(\eta_X) = \mathrm{id}_{T(X)}.
+\]
+
+\noindent The existing proof is three lines:
+\begin{lstlisting}
+ext x
+change Y.obj.map ((*$\mathbb{1}$*) _) x = x
+simp
+\end{lstlisting}
+
+\paragraph{Item~70: \texttt{ring}.}
+Source: \texttt{LSeries\_tendsto\_sub\_mul\_nhds\_one\_of\_tendsto\-\_sum\_div\_aux$_3$}
+(NumberTheory/LSeries/SumCoeff.lean), where \texttt{ring}
+normalizes complex-number expressions like
+$-(s : \mathbb{C}) + 1 = -(s - 1)$.
+Four attempts (direct \texttt{ring}, after \texttt{ext}, after
+\texttt{change}, on endomorphism identity) all fail with
+``\texttt{ring\_nf made no progress on goal}''---the goal type has
+no \texttt{CommSemiring} instance.
+
+\paragraph{Item~71: \texttt{decide}.}
+Source: \texttt{norm\_toInteger\_pow\_sub\_one\_of\_two}
+(NumberTheory), where \texttt{decide} evaluates ground propositions
+about $p$-adic integers.
+Four attempts (direct, after \texttt{ext}, after \texttt{change},
+\texttt{native\_decide}) all fail with ``Expected type must not
+contain free variables''---the goal contains the free variable
+\texttt{Y : CondensedSet}, making it non-ground.
+
+\paragraph{Item~72: \texttt{ring\_nf}.}
+Source: \texttt{hasSum\_mellin\_pi\_mul\_sq} (NumberTheory/
+ZetaValues.lean), where \texttt{ring\_nf} simplifies exponent
+arithmetic ($2 \cdot (s/2) \to s$).
+Same failure mode as item~70: no \texttt{CommSemiring} on the
+goal type.
+
+%----------------------------------------------------------------------
+\subsection{Attractor~2: \texttt{counit}
+  (items~74--76, 78--79)}\label{sec:attractor2}
+%----------------------------------------------------------------------
+
+The counit of the adjunction between locally constant functions
+and the discrete condensed set functor, formalized in
+\texttt{Discrete/LocallyConstant.lean}.  After \texttt{ext}, the
+goal is a morphism equality in \texttt{CompHausLike P}.
+
+\paragraph{Item~74: \texttt{norm\_num}.}
+Source: \texttt{circleEquivGen} (NumberTheory/PythagoreanTriples.lean),
+where \texttt{norm\_num} closes numerical subgoals like
+$3^2 + 4^2 = 25$.
+The target goal contains no numerical literals, no arithmetic
+operations, and no type with \texttt{CommSemiring}.
+\texttt{norm\_num}'s unique capability (arithmetic normalization)
+has no purchase.
+
+\paragraph{Item~75: \texttt{linarith}.}
+Source: \texttt{niven} (NumberTheory), where \texttt{linarith}
+proves $n \geq 2 \to n^3 > n^2$ by linear arithmetic.
+The target goal is a morphism equality
+$f \circ g = h$ in \texttt{CompHausLike P}.  Morphism types
+carry \texttt{Category} structure but not
+\texttt{LinearOrderedCommSemiring}.
+\texttt{linarith} reports ``failed to find a contradiction.''
+
+\paragraph{Item~76: \texttt{field}.}
+Source: \texttt{zeta\_limit\_aux1} (NumberTheory), where
+\texttt{field\_simp} clears denominators in $\zeta$-function limits.
+Three attempts---on morphism composition, functor map equality,
+and sheaf section equality---all fail with ``failed to synthesize
+\texttt{CommGroupWithZero}'' on the goal type.
+
+\paragraph{Item~78: \texttt{exact\_mod\_cast}.}
+Source: \texttt{Even.LFunction\_neg\_two\_mul\_nat}
+(NumberTheory/LSeries/DirichletContinuation.lean), where
+\texttt{exact\_mod\_cast} resolves $\mathbb{N}/\mathbb{Z}/
+\mathbb{Q}/\mathbb{R}/\mathbb{C}$ coercions via
+\texttt{@[norm\_cast]} lemmas.
+On categorical goals, \texttt{exact\_mod\_cast} degenerates to plain
+\texttt{exact} (no casts to resolve), producing no meaningful
+transfer.  The Condensed corpus contains zero \texttt{@[norm\_cast]}
+lemmas.
+
+\paragraph{Item~79: \texttt{rw\_mod\_cast}.}
+Same analysis as item~78: \texttt{rw\_mod\_cast} requires
+\texttt{@[norm\_cast]} lemmas that do not exist for categorical
+types.  No Lean compilation was attempted---the semantic analysis
+conclusively showed impossibility.
+
+%----------------------------------------------------------------------
+\subsection{Attractor~3: \texttt{isDiscrete\_tfae}
+  (items~73, 77)}\label{sec:attractor3}
+%----------------------------------------------------------------------
+
+The characterization of discrete condensed sets via a
+``things that are equivalent'' list, formalized in
+\texttt{Discrete/Characterization.lean}.  The proof constructs
+equivalences between seven characterizations of discreteness.
+
+\paragraph{Item~73: \texttt{enter}.}
+Source: \texttt{LSeries.tendsto\_cpow\_mul\_atTop} (NumberTheory),
+where \texttt{conv; enter [1]} navigates into nested
+sum/integral expressions for rewriting.
+The target's proof goals are flat Iff propositions between
+categorical properties (\texttt{X.IsDiscrete $\leftrightarrow$
+functor.essImage X}).  \texttt{enter} navigates
+\emph{expression depth} (nested binders, sums, integrals), but
+Condensed proofs have \emph{type depth} (complex type signatures,
+flat expression structure).  The diagnosis: ``\texttt{enter}
+navigates expression depth but Condensed proofs have type depth.
+The 0/189 usage of \texttt{enter} in Condensed is structurally
+inevitable, not a missed opportunity.''
+
+\paragraph{Item~77: \texttt{fun\_prop}.}
+Source: \texttt{integrableOn\_theta\_div\_id\_mul\_log\_sq}
+(NumberTheory), where \texttt{fun\_prop (disch := assumption)}
+closes \texttt{Continuous}/\texttt{Measurable} side-goals.
+The target's goals are categorical construction goals
+(\texttt{M.IsDiscrete}, \texttt{$\forall$ S, Nonempty (IsColimit
+$\ldots$)}).  \texttt{fun\_prop} scans for
+\texttt{@[fun\_prop]}-tagged goal heads (\texttt{Continuous},
+\texttt{Measurable}, \texttt{Differentiable}); categorical Iff
+goals are invisible to it.  The one existing \texttt{fun\_prop}
+usage in the entire Condensed corpus is encapsulated inside a
+library construction (\texttt{Continuous.subtype\_mk}), unreachable
+from the target theorem.
+
+%======================================================================
+\section{Comparison with Part~3 (Probability $\to$ Condensed)}%
+\label{sec:comparison}
+%======================================================================
+
+Two source areas have now targeted Condensed Mathematics:
+
+\medskip
+{\small
+\begin{center}
+\begin{tabular}{@{}lcccl@{}}
+\toprule
+Source & Schemas & Successes & Rate & Key schemas \\
+\midrule
+Probability (Part~3)
+  & 10 & 2 & 20\% & \texttt{congr with}, \texttt{ext1} \\
+NumberTheory (Part~8)
+  & 10 & 0 & 0\% & (none) \\
+\bottomrule
+\end{tabular}
+\end{center}
+}
+
+\noindent Part~3's two successes came from \emph{structural combinators}
+(\texttt{congr with}, \texttt{ext1}) that are domain-agnostic---they
+operate on any equality goal regardless of the underlying type.
+Part~8's schemas are all \emph{algebraic decision procedures} that
+require specific type-class instances.  The comparison reveals that
+Condensed Mathematics is penetrable only by the most generic proof
+combinators; any schema that makes type-level assumptions about the
+goal will fail.
+
+\begin{finding}[Source-area selection matters more than gap score]%
+\label{find:source}
+For a given target area, the choice of source area determines the
+\emph{kind} of schemas available for transfer.  A high gap score
+from an algebraically-flavored source (Number Theory) does not
+compensate for a type-level incompatibility with a
+categorically-flavored target (Condensed).  Future pair selection
+should consider not just the gap magnitude but the \emph{type-class
+compatibility} between source schemas and target proof goals.
+\end{finding}
+
+%======================================================================
+\section{Discussion}\label{sec:discussion}
+%======================================================================
+
+\subsection{The paradigm boundary taxonomy}
+
+Part~8's complete failure, combined with the partial successes and
+failures of Parts~1--7, suggests a three-level taxonomy of transfer
+barriers:
+
+\begin{enumerate}
+\item \textbf{Surface barriers} (salvageable):
+  \begin{itemize}
+  \item \emph{Idiom gap}: target uses different syntax for the same
+    mathematical step.  Transfer introduces the missing idiom.
+    (Parts~1--7, many examples.)
+  \item \emph{Proof-style preference}: target uses alternative
+    combinators (\texttt{$\langle;\rangle$} vs.\ \texttt{all\_goals}).
+    Transfer produces notational variants.
+  \item \emph{Successor-tactic replacement}: technique present under
+    a different name (\texttt{fun\_prop} $\supset$
+    \texttt{measurability}).
+  \end{itemize}
+
+\item \textbf{Structural barriers} (partially salvageable):
+  \begin{itemize}
+  \item \emph{Type-API divergence}: target's type conventions avoid
+    the mismatch the schema resolves.  Produces compilable helpers
+    but not target reproofs.  (Part~7, \texttt{lift}.)
+  \item \emph{Expression-shape mismatch}: schema requires deeply
+    nested expressions (integrals, sums) that the target area doesn't
+    generate.  (Parts~1--6, \texttt{congrm}; Part~8, \texttt{enter}.)
+  \end{itemize}
+
+\item \textbf{Paradigm boundaries} (unsalvageable):
+  \begin{itemize}
+  \item \emph{Type-class barrier}: schema requires algebraic instances
+    that the target's types structurally cannot carry.  No adaptation
+    strategy can succeed.  (Part~8, all 10 schemas.)
+  \end{itemize}
+\end{enumerate}
+
+\subsection{Infrastructure proximity revisited}
+
+Updating the infrastructure-proximity table from Part~7 with the new
+data point:
+
+\medskip
+{\small
+\begin{center}
+\begin{tabular}{@{}llcl@{}}
+\toprule
+Source & Target & Rate & Infrastructure overlap \\
+\midrule
+Probability & Information Theory & 90\% & Maximal \\
+Probability & Model Theory & 50\% & None \\
+Probability & Dynamics & 40\% & Moderate \\
+Probability & Representation Theory & 40\% & Low \\
+Probability & Set Theory & 40\% & Low \\
+Probability & Field Theory & 40\% & Low \\
+Probability & Condensed & 20\% & Minimal \\
+\textbf{NumberTheory} & \textbf{Condensed} & \textbf{0\%}
+  & \textbf{None (paradigm boundary)} \\
+\bottomrule
+\end{tabular}
+\end{center}
+}
+
+\noindent The 0\% rate confirms that infrastructure proximity is not
+just a \emph{correlate} of transfer success but a \emph{prerequisite}:
+when source and target operate in incommensurable type universes,
+transfer is impossible regardless of the statistical signal.
+
+\subsection{Cost}
+
+The full pipeline for this pair consumed:
+\begin{itemize}
+\item ${\sim}$3--10~minutes of GPU time per schema (MPS) for
+  analogy matching ($8 \times 189$ comparisons).
+\item ${\sim}$4~hours of AI reasoning across 10 semantic adaptation
+  sessions.
+\item ${\sim}$\$60--80 in API cost.
+\end{itemize}
+
+\noindent The lower reasoning cost relative to Part~7 reflects the
+early termination of most adaptation sessions: once the type-class
+barrier was identified (typically within 10--15 minutes), no further
+attempts were productive.
+
+%======================================================================
+\section{Implications for the Theorem Solver}%
+\label{sec:solver_improvements}
+%======================================================================
+
+The Yanasse series, and Part~8's complete failure in particular,
+motivates six concrete improvements to the Deep Vision proving
+pipeline~\cite{linhares_deep_vision}.  Each addresses a specific
+class of false positive or missed optimization identified across
+Parts~1--8.
+
+\subsection{Entity count filter on library matching}
+
+\textbf{Problem.}  Part~6 (Model Theory) identified a
+\emph{degenerate-attractor} phenomenon: the QAP matcher assigns
+artificially high normalized scores to target proof states with
+very few entities ($n_t \leq 3$), because the normalization
+denominator shrinks faster than the raw score.  Six of ten schemas
+converged on \texttt{instSubsingleton} (3~entities), producing
+mostly degenerate transfers.
+
+\textbf{Solution.}  Add a pre-filter: discard target candidates
+with $n_t < 10$ entities before QAP matching.  Part~7's
+convergence-point (all five convergent schemas targeting a
+${\sim}$30-entity theorem) would be preserved; Part~6's degenerate
+attractor would be eliminated.
+
+\textbf{Part~8 evidence.}  All three target attractors in Part~8
+have $n_t \geq 12$, so this filter would not have changed the
+outcome here.  However, it would have reduced Part~6's false
+positives, improving the cumulative transfer quality.
+
+\subsection{\texttt{simpa only [L] using h} as standard rewrite rule}
+
+\textbf{Problem.}  Across Parts~1--7, several successful transfers
+produce proofs of the form:
+\begin{lstlisting}
+have h := some_lemma args
+simp only [L] at h
+exact h
+\end{lstlisting}
+The 3-line pattern can be compressed to:
+\begin{lstlisting}
+exact simpa only [L] using some_lemma args
+\end{lstlisting}
+
+\textbf{Solution.}  Add \texttt{simpa only [L] using h} as a
+standard tactic template in the adaptation phase.  When the Claude
+reasoning session produces a have/simp/exact chain, automatically
+suggest the \texttt{simpa} compression as an alternative.
+
+\textbf{Benefit.}  Shorter proofs, fewer intermediate hypotheses,
+reduced adaptation complexity.
+
+\subsection{Head/modifier decomposition in schema prediction}
+
+\textbf{Problem.}  The current schema prediction
+(\texttt{lean\_domain.py:predict\_tactics\_from\_schemas}) treats
+each schema tuple as atomic.  But schemas like \texttt{simp only
+[L]}, \texttt{simp [*, h]}, and bare \texttt{simp} share the same
+\emph{head} (\texttt{simp}) with different \emph{modifiers}
+(\texttt{only}, lemma list, wildcard).  Treating them as unrelated
+schemas wastes signal.
+
+\textbf{Solution.}  Decompose schemas into (head, modifier)
+pairs.  Predict the head first (e.g., ``this proof state calls
+for \texttt{simp}''), then predict the modifier
+(e.g., ``with \texttt{only [L]}'' vs.\ ``with wildcards'').  This
+two-stage prediction can leverage the larger sample of head-level
+matches while preserving modifier specificity.
+
+\textbf{Part~8 evidence.}  Items~70 and~72 (\texttt{ring} and
+\texttt{ring\_nf}) are head-identical with different modifiers.
+Under head/modifier decomposition, they would be recognized as
+a single head prediction (``\texttt{ring}-family'') rather than
+two independent schemas competing for the same slot.
+
+\subsection{Area-aware match weighting using $z$-score infrastructure}
+
+\textbf{Problem.}  The library matching in
+\texttt{proving\_loop.py:find\_best\_matches} treats all library
+entries equally regardless of their Mathlib area.  But the Yanasse
+$z$-score infrastructure already computes per-area tactic
+frequencies.  A library entry from an area where the candidate
+tactic is common (high $z$) should be weighted higher than one from
+an area where it is rare.
+
+\textbf{Solution.}  When ranking library matches, multiply the
+QAP consistency score by a bonus factor proportional to the
+$z$-score of the matched entry's tactic in its area.  This
+biases the matcher toward entries where the tactic is
+\emph{characteristically used}, not merely present.
+
+\textbf{Part~8 evidence.}  If area-aware weighting had been
+available, entries from algebraically-flavored areas (Number Theory,
+Analysis) would have been weighted higher for \texttt{ring}-family
+tactics, while entries from categorically-flavored areas (Condensed,
+Category Theory) would have been downweighted.  This would not have
+changed Part~8's outcome (the target area is fixed by the pair
+selection), but would improve the theorem solver's general library
+matching by routing tactics to their natural habitat.
+
+\subsection{Branching vs.\ serial architecture detection}
+
+\textbf{Problem.}  The current tactic adaptation treats every
+proof as a serial sequence of tactic invocations.  But many proofs
+have a \emph{branching} architecture: after \texttt{cases} or
+\texttt{split\_ifs}, the proof forks into multiple branches that
+are handled independently.  The adaptation often fails to
+reconstruct the branch structure, producing invalid linear tactic
+sequences.
+
+\textbf{Solution.}  Classify each library entry's proof
+architecture as \emph{serial} (no branching), \emph{branching}
+(cases/split produces independent subgoals), or \emph{mixed}.
+When adapting a branching proof, generate the branch structure
+explicitly (using \texttt{$\cdot$} bullets or
+\texttt{case \ldots\ => \ldots}) rather than linearizing.
+
+\textbf{Part~8 evidence.}  Item~73 (\texttt{enter}) targeted
+\texttt{isDiscrete\_tfae}, a proof with 7~TFAE directions forming
+a complex branching structure.  The adaptation attempted linear
+navigation (\texttt{enter}) into a fundamentally branching proof,
+contributing to the failure.
+
+\subsection{Type-class prerequisite check before transfer}
+
+\textbf{Problem.}  Part~8's central finding: all 10~schemas fail
+because they require type-class instances that the target's types
+do not carry.  The pipeline currently discovers this only after
+investing GPU time in QAP matching and Claude reasoning time in
+semantic adaptation---approximately 4~hours and \$60--80 of
+wasted computation.
+
+\textbf{Solution.}  Before attempting transfer, check whether the
+target area's proof goals carry the type-class instances required
+by the candidate schema.  Specifically:
+
+\begin{enumerate}
+\item For each schema head, maintain a list of required type-class
+  families (e.g., \texttt{ring} $\to$ \texttt{CommSemiring};
+  \texttt{linarith} $\to$ \texttt{LinearOrderedCommSemiring}).
+\item For each target area, compute the set of type-class instances
+  that appear in its proof goals (extractable from the corpus
+  metadata).
+\item If the schema's required type-classes have zero intersection
+  with the target area's available instances, skip the transfer
+  attempt and report ``paradigm boundary.''
+\end{enumerate}
+
+\begin{finding}[Type-class prerequisite filter]%
+\label{find:typeclass}
+A type-class prerequisite check would have:
+\begin{itemize}
+\item Correctly rejected all 10 Number Theory $\to$ Condensed
+  attempts (Part~8), saving ${\sim}$4~hours and \$60--80.
+\item Correctly preserved all 32~successful transfers in
+  Parts~1--7 (none required instances absent from their
+  target areas).
+\item Provided an \emph{a priori} diagnostic for pair selection:
+  before committing to a (source, target) pair, check how many
+  candidate schemas pass the type-class filter.
+\end{itemize}
+\end{finding}
+
+%======================================================================
+\section{Cumulative Results After Eight Pairs}\label{sec:cumulative}
+%======================================================================
+
+\begin{table}[ht]
+\centering\small
+\caption{Cumulative results across eight Yanasse pairs.}
+\label{tab:cumulative}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+Pair & Schemas & Successes & Rate & Proofs & Pool \\
+\midrule
+Prob $\to$ RepTheory (Part~1)
+  & 10 & 4 & 40\% & 4 & 672 \\
+Prob $\to$ SetTheory (Part~2)
+  & 10 & 4 & 40\% & 6 & 2{,}076 \\
+Prob $\to$ Condensed (Part~3)
+  & 10 & 2 & 20\% & 2 & 189 \\
+Prob $\to$ FieldTheory (Part~4)
+  & 10 & 4 & 40\% & 4 & 2{,}792 \\
+Prob $\to$ Dynamics (Part~5)
+  & 10 & 4 & 40\% & 4 & 495 \\
+Prob $\to$ ModelTheory (Part~6)
+  & 10 & 5 & 50\% & 5 & 1{,}079 \\
+Prob $\to$ InfoTheory (Part~7)
+  & 10 & 9 & 90\% & 9 & 240 \\
+\textbf{NumTh $\to$ Condensed (Part~8)}
+  & \textbf{10} & \textbf{0} & \textbf{0\%}
+  & \textbf{0} & \textbf{189} \\
+\midrule
+\textbf{Total} & \textbf{80} & \textbf{32} & \textbf{40\%}
+  & \textbf{34} & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Across 80~schema transfer attempts on 8~pairs (7~target areas,
+2~source areas), 32~schemas succeeded (40\%), producing
+34~Lean-verified new proofs.  Part~8 lowers the cumulative success
+rate from 46\% to 40\%.
+
+The number of distinct target theorems receiving new proofs remains
+at least~15 (unchanged from Part~7, since Part~8 produces no new
+proofs).  The distribution of proofs across target areas is now:
+
+\medskip
+{\small
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Target area & Proofs & Rate \\
+\midrule
+Information Theory & 9 & 90\% \\
+Set Theory & 6 & 40\% \\
+Model Theory & 5 & 50\% \\
+Representation Theory & 4 & 40\% \\
+Field Theory & 4 & 40\% \\
+Dynamics & 4 & 40\% \\
+Condensed (from Probability) & 2 & 20\% \\
+Condensed (from NumberTheory) & 0 & 0\% \\
+\bottomrule
+\end{tabular}
+\end{center}
+}
+
+\noindent Condensed Mathematics has now received 20~transfer
+attempts from two different source areas, yielding only 2~successes
+(10\% combined)---the hardest target in the series by a wide margin.
+
+%======================================================================
+\section{Conclusion}\label{sec:conclusion}
+%======================================================================
+
+The Number Theory $\to$ Condensed Mathematics pair produces the
+first complete failure in the Yanasse series: 0~successful transfers
+out of 10~attempts.  The result is not a failure of the matching
+engine---the QAP matcher correctly identifies structural
+correspondences between proof states---but a demonstration that
+\emph{structural correspondence is necessary but not sufficient}
+for tactic transfer.  The transferred tactics require type-class
+instances that the target's types structurally cannot carry.
+
+Three contributions emerge from this negative result:
+
+\begin{enumerate}
+\item \textbf{Paradigm boundary as a concept.}  The type-class
+  frontier between algebraic and categorical proof domains
+  represents a new class of transfer barrier, qualitatively
+  different from the idiom gaps and proof-style preferences that
+  account for failures in Parts~1--7.  This barrier is
+  \emph{provably insurmountable}: no semantic adaptation can
+  supply a \texttt{CommSemiring} instance for a sheaf section type.
+
+\item \textbf{Diagnostic value.}  The 10 uniform failures, all
+  tracing to the same root cause, are more informative than 10
+  independent failures would be.  They establish that Number
+  Theory's entire characteristic tactic vocabulary---not just
+  individual schemas---is incommensurable with Condensed
+  Mathematics.  This is a statement about the \emph{mathematical
+  relationship} between the two areas, not about the pipeline's
+  limitations.
+
+\item \textbf{Solver improvements.}  The paradigm boundary
+  directly motivates a type-class prerequisite check
+  (Section~\ref{sec:solver_improvements}) that would have saved
+  all computation spent on Part~8 while preserving all 32~prior
+  successes.  Combined with five additional improvements identified
+  across the full series (entity count filter, \texttt{simpa}
+  compression, head/modifier decomposition, area-aware weighting,
+  branching detection), these findings feed back into the Deep
+  Vision proving pipeline.
+\end{enumerate}
+
+Across eight pairs (80~schema attempts, 34~Lean-verified proofs),
+the Yanasse pipeline has demonstrated transfer success rates
+spanning the full range from 0\% (paradigm boundary) to 90\%
+(maximal infrastructure sharing).  The most important cumulative
+finding is the \emph{hierarchy of barriers}: surface barriers
+(idiom gaps, style preferences) are easily overcome; structural
+barriers (type-API divergence, expression-shape mismatch) are
+partially salvageable; and paradigm boundaries (type-class
+incompatibility between proof domains) are absolute.  The
+matching engine designed for chess cognition, operating on
+relational networks without domain knowledge, correctly identifies
+structural correspondences at all three levels---but only the
+first two levels produce proofs that compile.
+
+\section*{Acknowledgments}
+
+Named after Horacio Hideki Yanasse.  The Deep Vision matching engine
+was originally developed for chess cognition research; its application
+to formal mathematics was enabled by the domain-independent design of
+\texttt{deep\_vision\_lib.py}.  All computations were performed on a
+MacBook Air (Apple M-series, 32\,GB unified memory) using PyTorch~2.8
+on the MPS backend.
+
+\begin{thebibliography}{99}
+
+\bibitem{yanasse_part1}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~1:
+Probability Theory $\to$ Representation Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part2}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~2:
+Probability Theory $\to$ Set Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part3}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~3:
+Probability Theory $\to$ Condensed Mathematics,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part4}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~4:
+Probability Theory $\to$ Field Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part5}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~5:
+Probability Theory $\to$ Dynamics,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part6}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~6:
+Probability Theory $\to$ Model Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{yanasse_part7}
+A.~Linhares,
+``Yanasse: Finding new proofs from Deep Vision's analogies --- Part~7:
+Probability Theory $\to$ Information Theory,''
+ARGO LABS Report for Distribution, April 2026.
+
+\bibitem{linhares2024deepvision}
+A.~Linhares,
+``Deep Vision,''
+ARGO LABS Internal Report, 2026.
+
+\bibitem{hofstadter_fluid_1995}
+D.~R.~Hofstadter and the Fluid Analogies Research Group, \emph{Fluid Concepts \& Creative Analogies: Computer Models of the Fundamental Mechanisms of Thought}. New York: Basic Books, 1995.
+
+\bibitem{hofstadter_go_1999}
+D.~R.~Hofstadter, \emph{G\"odel, Escher, Bach: An Eternal Golden Braid}, 20th anniversary ed. New York: Basic Books, 1999.
+
+\bibitem{hofstadter_surfaces_2013}
+D.~R.~Hofstadter and E.~Sander, \emph{Surfaces and Essences: Analogy as the Fuel and Fire of Thinking}. New York: Basic Books, 2013.
+
+\bibitem{linhares_active_2005}
+A.~Linhares, ``An active symbols theory of chess intuition,'' \emph{Minds and Machines}, vol.~15, pp.~131--151, 2005.
+
+\bibitem{linhares_understanding_2007}
+A.~Linhares and P.~Brum, ``Understanding our understanding of strategic scenarios: What role do chunks play?'' \emph{Cognitive Science}, vol.~31, no.~6, pp.~989--1007, 2007.
+
+\bibitem{linhares_questioning_2010}
+A.~Linhares and A.~E.~T.~A.~Freitas, ``Questioning Chase and Simon's (1973) `Perception in Chess','' \emph{New Ideas in Psychology}, vol.~28, no.~1, pp.~64--78, 2010.
+
+\bibitem{linhares_entanglement_2012}
+A.~Linhares, A.~E.~T.~A.~Freitas, A.~Mendes, and J.~S.~Silva, ``Entanglement of perception and reasoning in the combinatorial game of chess,'' \emph{Cognitive Systems Research}, vol.~13, no.~1, pp.~72--86, 2012.
+
+\bibitem{linhares_what_2013}
+A.~Linhares and D.~M.~Chada, ``What is the nature of the mind's pattern-recognition process?'' \emph{New Ideas in Psychology}, vol.~31, no.~2, pp.~108--121, 2013.
+
+\bibitem{linhares_emergence_2014}
+A.~Linhares, ``The emergence of choice: Decision-making and strategic thinking through analogies,'' \emph{Information Sciences}, vol.~259, pp.~36--56, 2014.
+
+\bibitem{linhares_deep_vision}
+A.~Linhares, ``Deep Vision: Seeing the essence of proofs through analogy,'' ARGO LABS Internal Report, 2026.
+
+\bibitem{linhares_wolstenholme_2026}
+A.~Linhares,
+``Deep Vision: A formal proof of Wolstenholme's theorem in Lean~4,''
+ARGO LABS Report for Distribution, 2026.
+
+\bibitem{linhares_sketch_2026}
+A.~Linhares,
+``A sketch of Deep Vision's study of mathematics,''
+ARGO LABS Report for Distribution, 2026.
+
+\bibitem{scholze_condensed_2019}
+P.~Scholze,
+``Lectures on condensed mathematics,''
+Lecture notes, Universit\"at Bonn, 2019.
+
+\bibitem{asgeirsson_condensed_2024}
+D.~Asgeirsson,
+``Condensed sets in Mathlib,''
+Contribution to Mathlib4, 2024.
+
+\bibitem{asgeirsson_discrete_2024}
+D.~Asgeirsson,
+``Discrete condensed sets in Mathlib,''
+Contribution to Mathlib4, 2024.
+
+\bibitem{scholze_liquid_2020}
+P.~Scholze,
+``Liquid tensor experiment,''
+Blog post and challenge, December 2020.
+
+\bibitem{commelin_lte_2022}
+J.~Commelin et~al.,
+``Liquid tensor experiment: Formalization of Scholze's theorem
+on liquid vector spaces,''
+Lean formalization project, 2022.
+
+\end{thebibliography}
+
+\end{document}
